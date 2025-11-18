@@ -1,0 +1,11 @@
+global:
+  resolve_timeout: 1m
+
+route:
+  receiver: autoscaler-webhook
+
+receivers:
+  - name: autoscaler-webhook
+    webhook_configs:
+      - url: "http://autoscaler:6000/scale"
+      

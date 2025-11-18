@@ -1,0 +1,151 @@
+version: "3.8"
+
+configs:
+  prometheus_config:
+    file: ./monitoring/prometheus.yml
+  alertmanager_config:
+    file: ./monitoring/alertmanager.yml
+  nginx_config:
+    file: ./nginx/nginx.conf
+
+services:
+
+  app:
+    image: package-app:v1
+    environment:
+      - INSTANCE={{.Task.Slot}}
+      - DB_HOST=mongo
+      - DB_NAME=package
+    deploy:
+      mode: replicated
+      replicas: 2
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+      update_config:
+        parallelism: 1
+        delay: 10s
+    networks:
+      - default
+    depends_on:
+      - mongo
+    ports:
+      - "5000:3000"
+
+  mongo:
+    image: mongo:6
+    volumes:
+      - mongo-data:/data/db
+    deploy:
+      placement:
+        constraints:
+          - node.role == manager
+    networks:
+      - default
+
+  nginx:
+    image: nginx:stable-alpine
+    ports:
+      - "8080:80"
+    configs:
+      - source: nginx_config
+        target: /etc/nginx/nginx.conf
+    deploy:
+      mode: replicated
+      replicas: 1
+    networks:
+      - default
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    ports:
+      - target: 8080
+        published: 8081
+        mode: host
+    volumes:
+      - /:/rootfs:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /sys:/sys:ro
+    deploy:
+      mode: replicated
+      replicas: 1
+    networks:
+      - monitoring
+      - default
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    configs:
+      - source: prometheus_config
+        target: /etc/prometheus/prometheus.yml
+    volumes:
+      - ./monitoring/rules.yml:/etc/prometheus/rules.yml:ro
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+    networks:
+      - monitoring
+      - default
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    ports:
+      - "9093:9093"
+    configs:
+      - source: alertmanager_config
+        target: /etc/alertmanager/alertmanager.yml
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+    networks:
+      - monitoring
+      - default
+
+  autoscaler:
+    image: autoscaler:v10
+    ports:
+      - "6000:6000"
+    deploy:
+      mode: replicated
+      replicas: 1
+    networks:
+      - monitoring
+      - default
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+    networks:
+      - monitoring
+volumes:
+  mongo-data:
+
+networks:
+  default:
+    driver: overlay
+  monitoring:
+    driver: overlay
